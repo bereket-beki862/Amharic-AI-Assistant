@@ -5,47 +5,60 @@ import tempfile
 import requests
 import gradio as gr
 
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
 HOHE_API_KEY = os.environ.get("HOHE_API_KEY")
 HOHE_BASE_URL = "https://api.hohelabs.com/v1"
 
 
-def hohe_translate(text, source, target):
+# ==========================================
+# HOHE LABS API
+# ==========================================
+
+def api_headers(json_content=False):
     if not HOHE_API_KEY:
-        raise ValueError("HOHE_API_KEY is not configured.")
+        raise ValueError("HOHE_API_KEY is not configured in Render.")
 
     headers = {
         "Authorization": f"Bearer {HOHE_API_KEY}",
-        "Content-Type": "application/json",
         "Idempotency-Key": str(uuid.uuid4())
     }
 
+    if json_content:
+        headers["Content-Type"] = "application/json"
+
+    return headers
+
+
+def hohe_translate(text, source, target):
+    if not text or not text.strip():
+        raise ValueError("Please enter some text.")
+
     response = requests.post(
         f"{HOHE_BASE_URL}/translate",
-        headers=headers,
+        headers=api_headers(True),
         json={
-            "text": text,
+            "text": text.strip(),
             "source": source,
             "target": target
         },
         timeout=120
     )
+
     response.raise_for_status()
     return response.json()["text"]
 
 
 def transcribe_amharic(audio_path):
-    if not HOHE_API_KEY:
-        raise ValueError("HOHE_API_KEY is not configured.")
-
-    headers = {
-        "Authorization": f"Bearer {HOHE_API_KEY}",
-        "Idempotency-Key": str(uuid.uuid4())
-    }
+    if not audio_path:
+        raise ValueError("Please record or upload Amharic audio.")
 
     with open(audio_path, "rb") as audio:
         response = requests.post(
             f"{HOHE_BASE_URL}/transcribe",
-            headers=headers,
+            headers=api_headers(),
             files={
                 "file": (os.path.basename(audio_path), audio)
             },
@@ -58,189 +71,388 @@ def transcribe_amharic(audio_path):
 
 
 def hohe_tts(text):
-    if not HOHE_API_KEY:
-        raise ValueError("HOHE_API_KEY is not configured.")
-
-    headers = {
-        "Authorization": f"Bearer {HOHE_API_KEY}",
-        "Content-Type": "application/json",
-        "Idempotency-Key": str(uuid.uuid4())
-    }
+    if not text or not text.strip():
+        raise ValueError("No Amharic text to convert.")
 
     response = requests.post(
         f"{HOHE_BASE_URL}/tts",
-        headers=headers,
-        json={"text": text},
+        headers=api_headers(True),
+        json={"text": text.strip()},
         timeout=120
     )
+
     response.raise_for_status()
 
     with tempfile.NamedTemporaryFile(
-        suffix=".wav", delete=False
-    ) as f:
-        f.write(response.content)
-        return f.name
+        suffix=".wav",
+        delete=False
+    ) as audio_file:
+        audio_file.write(response.content)
+        return audio_file.name
 
 
-def make_audio(text):
-    if not text or not text.strip():
-        return None, "No text provided."
+# ==========================================
+# AMHARIC SPEECH TO ENGLISH
+# ==========================================
 
-    try:
-        return hohe_tts(text), "Audio generated successfully."
-    except Exception as e:
-        return None, f"Audio unavailable: {e}"
-
-
-def speech_assistant(audio_path):
+def amharic_speech_translation(audio_path):
     if audio_path is None:
-        return "", "", None, None, "Please upload or record audio."
+        return "", "", None, "Please record or upload audio."
 
     try:
-        am = transcribe_amharic(audio_path)
-        en = hohe_translate(am, "am", "en")
-        am_audio, am_status = make_audio(am)
+        amharic_text = transcribe_amharic(audio_path)
 
-        status = (
-            "Speech processing completed.\n"
-            f"Amharic audio: {am_status}\n"
-            "English audio: Not enabled (English TTS not verified)."
+        english_text = hohe_translate(
+            amharic_text, "am", "en"
         )
 
-        return am, en, am_audio, None, status
+        amharic_audio = hohe_tts(amharic_text)
 
-    except Exception as e:
-        return "", "", None, None, f"Error: {e}"
+        status = (
+            "Translation completed successfully!\n"
+            "Amharic speech recognized.\n"
+            "English translation generated.\n"
+            "Amharic audio generated."
+        )
 
+        return (
+            amharic_text,
+            english_text,
+            amharic_audio,
+            status
+        )
+
+    except Exception as error:
+        return "", "", None, f"Error: {error}"
+
+
+# ==========================================
+# ENGLISH SPEECH TO AMHARIC
+# ==========================================
+
+def english_speech_translation(english_text):
+    if not english_text or not english_text.strip():
+        return "", "", None, "No English speech was detected."
+
+    try:
+        amharic_text = hohe_translate(
+            english_text, "en", "am"
+        )
+
+        amharic_audio = hohe_tts(amharic_text)
+
+        status = (
+            "English speech recognized by your browser.\n"
+            "Amharic translation generated.\n"
+            "Amharic audio generated."
+        )
+
+        return (
+            english_text,
+            amharic_text,
+            amharic_audio,
+            status
+        )
+
+    except Exception as error:
+        return "", "", None, f"Error: {error}"
+
+
+# ==========================================
+# TEXT TRANSLATION
+# ==========================================
 
 def text_translation(text, direction):
     if not text or not text.strip():
-        return "", "", None, None, "Please enter text."
+        return "", "", None, "Please enter text."
 
     try:
         if direction == "Amharic → English":
-            am = text
-            en = hohe_translate(text, "am", "en")
+            amharic_text = text.strip()
+            english_text = hohe_translate(
+                amharic_text, "am", "en"
+            )
         else:
-            en = text
-            am = hohe_translate(text, "en", "am")
+            english_text = text.strip()
+            amharic_text = hohe_translate(
+                english_text, "en", "am"
+            )
 
-        am_audio, am_status = make_audio(am)
+        amharic_audio = hohe_tts(amharic_text)
 
-        status = (
-            "Translation completed.\n"
-            f"Amharic audio: {am_status}\n"
-            "English audio: Not enabled (English TTS not verified)."
+        return (
+            amharic_text,
+            english_text,
+            amharic_audio,
+            "Translation and Amharic audio generated successfully!"
         )
 
-        return am, en, am_audio, None, status
-
-    except Exception as e:
-        return "", "", None, None, f"Error: {e}"
+    except Exception as error:
+        return "", "", None, f"Error: {error}"
 
 
-def generate_both_speeches(text, language):
-    if not text or not text.strip():
-        return "", "", None, None, "Please enter text."
+# ==========================================
+# TEXT TO SPEECH
+# ==========================================
 
+def amharic_text_to_speech(text):
     try:
-        if language == "Amharic":
-            am = text
-            en = hohe_translate(text, "am", "en")
-        else:
-            en = text
-            am = hohe_translate(text, "en", "am")
-
-        am_audio, am_status = make_audio(am)
-
-        status = (
-            "Text processing completed.\n"
-            f"Amharic audio: {am_status}\n"
-            "English audio: Not enabled (English TTS not verified)."
-        )
-
-        return am, en, am_audio, None, status
-
-    except Exception as e:
-        return "", "", None, None, f"Error: {e}"
+        return hohe_tts(text), "Amharic audio generated successfully!"
+    except Exception as error:
+        return None, f"Error: {error}"
 
 
-custom_css = """
-.gradio-container {
-    max-width: 1150px !important;
-    margin: auto !important;
-    background: #101214 !important;
-}
-body { background: #101214 !important; }
-#hero {
-    background: linear-gradient(145deg,#111418,#292e35,#424950);
-    color: #f1f3f5;
-    padding: 55px 30px;
-    border-radius: 22px;
-    text-align: center;
-    border: 1px solid #69717a;
-    margin-bottom: 20px;
-}
-#hero .book { font-size: 65px; margin-bottom: 15px; }
-#hero h1 { font-size: 40px; font-weight: 800; color: #e4e8ec; }
-#hero h2 { color: #b8c0c8; font-weight: 400; }
-#hero p { color: #d0d5da; font-size: 16px; }
-#credits {
-    background: #20252b;
-    color: #e5e9ed;
-    padding: 25px;
-    border-radius: 18px;
-    text-align: center;
-    border: 1px solid #59616a;
-    margin-top: 18px;
-}
-#credits h2 { color: #d9dee4; }
-#credits h3 { color: #f1f3f5; }
-#credits p { color: #c4cbd2; }
-#enter-button {
-    background: linear-gradient(90deg,#555e68,#89939e);
-    color: white;
-    border: none;
-    border-radius: 12px;
-    font-weight: bold;
-    margin-top: 20px;
+# ==========================================
+# ENGLISH BROWSER SPEECH RECOGNITION
+# ==========================================
+
+ENGLISH_RECOGNITION_JS = """
+async (oldText) => {
+    const SpeechRecognition =
+        window.SpeechRecognition ||
+        window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+        alert(
+            "English voice recognition is not supported " +
+            "in this browser. Please use Google Chrome."
+        );
+        return [""];
+    }
+
+    return await new Promise((resolve) => {
+        const recognition = new SpeechRecognition();
+
+        recognition.lang = "en-US";
+        recognition.continuous = false;
+        recognition.interimResults = false;
+
+        let transcript = "";
+
+        recognition.onresult = (event) => {
+            transcript = event.results[0][0].transcript;
+        };
+
+        recognition.onerror = (event) => {
+            alert("Microphone error: " + event.error);
+            resolve([""]);
+        };
+
+        recognition.onend = () => {
+            resolve([transcript]);
+        };
+
+        recognition.start();
+    });
 }
 """
 
 
+# ==========================================
+# ENGLISH BROWSER TEXT TO SPEECH
+# ==========================================
+
+ENGLISH_SPEAK_JS = """
+(text) => {
+    if (!text || !text.trim()) {
+        alert("No English text available.");
+        return [text];
+    }
+
+    if (!("speechSynthesis" in window)) {
+        alert("English speech is not supported by this browser.");
+        return [text];
+    }
+
+    window.speechSynthesis.cancel();
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-US";
+    utterance.rate = 0.95;
+
+    window.speechSynthesis.speak(utterance);
+
+    return [text];
+}
+"""
+
+
+# ==========================================
+# CUSTOM DESIGN
+# ==========================================
+
+custom_css = """
+.gradio-container {
+    max-width: 1200px !important;
+    margin: auto !important;
+    background: #100b24 !important;
+    color: white !important;
+}
+
+body {
+    background: #100b24 !important;
+}
+
+#hero {
+    background:
+        radial-gradient(circle at 15% 15%, #a855f7 0%, transparent 38%),
+        radial-gradient(circle at 85% 20%, #fb7185 0%, transparent 38%),
+        linear-gradient(135deg, #30105d, #4c1d95, #9d174d, #f97316);
+    color: white;
+    padding: 65px 25px;
+    border-radius: 25px;
+    text-align: center;
+    margin-bottom: 25px;
+    border: 1px solid #d8b4fe;
+    box-shadow: 0 12px 45px #9333ea44;
+}
+
+#hero .book {
+    font-size: 65px;
+}
+
+#hero h1 {
+    font-size: 38px;
+    font-weight: 900;
+    color: white;
+}
+
+#hero h2 {
+    color: #ffe4f1;
+    font-weight: 500;
+}
+
+#hero p {
+    color: #fff1f5;
+    font-size: 16px;
+}
+
+#credits {
+    background: linear-gradient(135deg, #251044, #4a194f, #713047);
+    color: white;
+    padding: 28px;
+    border-radius: 20px;
+    text-align: center;
+    border: 1px solid #c084fc;
+    margin-top: 20px;
+}
+
+#credits h2, #credits h3 {
+    color: white;
+}
+
+#credits p {
+    color: #fce7f3;
+}
+
+#enter-button {
+    background: linear-gradient(90deg, #9333ea, #ec4899, #f97316) !important;
+    color: white !important;
+    border: none !important;
+    border-radius: 15px !important;
+    font-weight: bold !important;
+    margin-top: 20px;
+}
+
+button {
+    border-radius: 12px !important;
+}
+
+.tab-nav button {
+    font-weight: bold !important;
+}
+
+button.selected {
+    border-color: #e879f9 !important;
+}
+
+textarea, input {
+    border-radius: 12px !important;
+}
+
+footer {
+    display: none !important;
+}
+
+.gr-panel, .gr-box {
+    border-radius: 15px !important;
+}
+
+"""
+
+
+# ==========================================
+# APPLICATION
+# ==========================================
+
 with gr.Blocks(
-    title="Amharic AI Assistant ET",
+    title="Amharic AI Assistant ET by Bereket Kefyalew",
     theme=gr.themes.Soft(
-        primary_hue="slate",
+        primary_hue="purple",
+        secondary_hue="pink",
         neutral_hue="slate"
     ),
     css=custom_css
 ) as final_app:
 
+    # WELCOME PAGE
+
     with gr.Column(visible=True) as welcome_page:
+
         gr.HTML("""
         <div id="hero">
             <div class="book">📖</div>
+
             <h1>AMHARIC AI ASSISTANT ET</h1>
+
             <h2>Language Without Borders</h2>
-            <p>Amharic and English Communication</p>
-            <hr style="width:65%;border:0;border-top:1px solid #89939e;margin:28px auto;">
-            <p>SPEECH RECOGNITION • TRANSLATION • TEXT TO SPEECH</p>
-            <p>Connecting languages through Artificial Intelligence.</p>
+
+            <p>
+                Translate, communicate and speak
+                between Amharic and English.
+            </p>
+
+            <hr style="
+                width:65%;
+                border:0;
+                border-top:1px solid #fbcfe8;
+                margin:28px auto;
+            ">
+
+            <p>
+                🎙️ SPEECH RECOGNITION
+                &nbsp; • &nbsp;
+                🌍 TRANSLATION
+                &nbsp; • &nbsp;
+                🔊 TEXT TO SPEECH
+            </p>
+
+            <p>
+                Connecting languages through Artificial Intelligence.
+            </p>
+
+            <p><b>Developed by Bereket Kefyalew</b></p>
         </div>
         """)
 
         gr.HTML("""
         <div id="credits">
             <h2>PROJECT INFORMATION</h2>
+
             <p><b>Developed by</b></p>
             <h3>Bereket Kefyalew</h3>
+
             <p><b>Academic Guidance</b></p>
             <h3>Professor Sikhar Kumar Sarma</h3>
-            <hr style="border-color:#59616a;">
+
+            <hr style="border-color:#c084fc;">
+
             <p>Gauhati University | Department of IT</p>
             <p>Powered by Hohe Labs</p>
-            <p style="font-size:12px;color:#9da7b1;">AMHARIC AI ASSISTANT ET</p>
+
+            <p style="font-size:12px;">
+                AMHARIC AI ASSISTANT ET
+            </p>
         </div>
         """)
 
@@ -251,110 +463,265 @@ with gr.Blocks(
             elem_id="enter-button"
         )
 
+    # MAIN APPLICATION
+
     with gr.Column(visible=False) as application_page:
 
         gr.Markdown("""
-        # Amharic AI Assistant ET
-        ### Translate, communicate and generate speech between Amharic and English.
+        # 🌍 Amharic AI Assistant ET
+
+        ### Your bridge between Amharic and English.
         """)
 
-        with gr.Tab("🎙️ Speech Assistant"):
-            gr.Markdown("### Speak Amharic and receive text in both languages.")
+        with gr.Tabs():
 
-            audio_input = gr.Audio(
-                sources=["upload", "microphone"],
-                type="filepath",
-                label="Speak or upload Amharic audio"
-            )
-            speech_btn = gr.Button("Transcribe and Translate", variant="primary")
-            amharic_output = gr.Textbox(label="Amharic Transcription", lines=4)
-            english_output = gr.Textbox(label="English Translation", lines=4)
-            speech_am_audio = gr.Audio(label="Amharic Audio")
-            speech_en_audio = gr.Audio(label="English Audio")
-            speech_status = gr.Textbox(label="Status", interactive=False)
+            # ----------------------------------
+            # SPEECH TRANSLATION
+            # ----------------------------------
 
-            speech_btn.click(
-                speech_assistant,
-                inputs=audio_input,
-                outputs=[
-                    amharic_output, english_output,
-                    speech_am_audio, speech_en_audio, speech_status
-                ]
-            )
+            with gr.Tab("🎙️ Speech Translator"):
 
-        with gr.Tab("🌍 Translation"):
-            gr.Markdown("### Translate in either direction and generate Amharic audio.")
+                gr.Markdown(
+                    "### Amharic speech → English translation"
+                )
 
-            text_input = gr.Textbox(
-                label="Enter your text",
-                placeholder="Write in Amharic or English...",
-                lines=5
-            )
-            direction = gr.Radio(
-                choices=["Amharic → English", "English → Amharic"],
-                value="Amharic → English",
-                label="Translation direction"
-            )
-            translate_btn = gr.Button("Translate", variant="primary")
-            translated_am = gr.Textbox(label="Amharic Text", lines=4)
-            translated_en = gr.Textbox(label="English Text", lines=4)
-            translated_am_audio = gr.Audio(label="Amharic Audio")
-            translated_en_audio = gr.Audio(label="English Audio")
-            translation_status = gr.Textbox(label="Status", interactive=False)
+                am_audio_input = gr.Audio(
+                    sources=["upload", "microphone"],
+                    type="filepath",
+                    label="Record or upload Amharic speech"
+                )
 
-            translate_btn.click(
-                text_translation,
-                inputs=[text_input, direction],
-                outputs=[
-                    translated_am, translated_en,
-                    translated_am_audio, translated_en_audio,
-                    translation_status
-                ]
-            )
+                am_speech_btn = gr.Button(
+                    "Translate Amharic Speech",
+                    variant="primary"
+                )
 
-        with gr.Tab("🔊 Text to Speech"):
-            gr.Markdown("### Enter Amharic or English text to generate speech.")
+                am_speech_text = gr.Textbox(
+                    label="Amharic transcription",
+                    lines=3
+                )
 
-            tts_language = gr.Radio(
-                choices=["Amharic", "English"],
-                value="Amharic",
-                label="Input language"
-            )
-            tts_input = gr.Textbox(
-                label="Enter your text",
-                placeholder="Type Amharic or English here...",
-                lines=5
-            )
-            tts_btn = gr.Button("Generate Both Audio Versions", variant="primary")
-            tts_am_text = gr.Textbox(label="Amharic Text", lines=3)
-            tts_en_text = gr.Textbox(label="English Text", lines=3)
-            tts_am_audio = gr.Audio(label="Amharic Speech")
-            tts_en_audio = gr.Audio(label="English Speech")
-            tts_status = gr.Textbox(label="Status", interactive=False)
+                am_speech_english = gr.Textbox(
+                    label="English translation",
+                    lines=3
+                )
 
-            tts_btn.click(
-                generate_both_speeches,
-                inputs=[tts_input, tts_language],
-                outputs=[
-                    tts_am_text, tts_en_text,
-                    tts_am_audio, tts_en_audio, tts_status
-                ]
-            )
+                am_speech_audio = gr.Audio(
+                    label="Amharic audio"
+                )
+
+                am_speech_status = gr.Textbox(
+                    label="Status",
+                    interactive=False
+                )
+
+                am_speech_btn.click(
+                    amharic_speech_translation,
+                    inputs=am_audio_input,
+                    outputs=[
+                        am_speech_text,
+                        am_speech_english,
+                        am_speech_audio,
+                        am_speech_status
+                    ]
+                )
+
+                gr.Markdown("---")
+
+                gr.Markdown(
+                    "### English speech → Amharic translation"
+                )
+
+                english_hidden = gr.Textbox(
+                    visible=False,
+                    label="English speech transcript"
+                )
+
+                english_speech_btn = gr.Button(
+                    "🎤 Speak English",
+                    variant="primary"
+                )
+
+                english_speech_text = gr.Textbox(
+                    label="English transcription",
+                    lines=3
+                )
+
+                english_speech_amharic = gr.Textbox(
+                    label="Amharic translation",
+                    lines=3
+                )
+
+                english_speech_audio = gr.Audio(
+                    label="Amharic audio"
+                )
+
+                english_speech_status = gr.Textbox(
+                    label="Status",
+                    interactive=False
+                )
+
+                english_speech_btn.click(
+                    english_speech_translation,
+                    inputs=english_hidden,
+                    outputs=[
+                        english_speech_text,
+                        english_speech_amharic,
+                        english_speech_audio,
+                        english_speech_status
+                    ],
+                    js=ENGLISH_RECOGNITION_JS
+                )
+
+            # ----------------------------------
+            # TEXT TRANSLATION
+            # ----------------------------------
+
+            with gr.Tab("🌍 Text Translation"):
+
+                gr.Markdown(
+                    "### Translate Amharic and English in both directions."
+                )
+
+                text_input = gr.Textbox(
+                    label="Enter your text",
+                    placeholder="Write Amharic or English here...",
+                    lines=5
+                )
+
+                direction = gr.Radio(
+                    choices=[
+                        "Amharic → English",
+                        "English → Amharic"
+                    ],
+                    value="Amharic → English",
+                    label="Translation direction"
+                )
+
+                translate_btn = gr.Button(
+                    "Translate Text",
+                    variant="primary"
+                )
+
+                translated_am = gr.Textbox(
+                    label="Amharic",
+                    lines=4
+                )
+
+                translated_en = gr.Textbox(
+                    label="English",
+                    lines=4
+                )
+
+                translated_am_audio = gr.Audio(
+                    label="Amharic speech"
+                )
+
+                translated_en_speak = gr.Button(
+                    "🔊 Speak English",
+                    variant="secondary"
+                )
+
+                translation_status = gr.Textbox(
+                    label="Status",
+                    interactive=False
+                )
+
+                translate_btn.click(
+                    text_translation,
+                    inputs=[text_input, direction],
+                    outputs=[
+                        translated_am,
+                        translated_en,
+                        translated_am_audio,
+                        translation_status
+                    ]
+                )
+
+                translated_en_speak.click(
+                    lambda text: text,
+                    inputs=translated_en,
+                    outputs=translated_en,
+                    js=ENGLISH_SPEAK_JS
+                )
+
+            # ----------------------------------
+            # TEXT TO SPEECH
+            # ----------------------------------
+
+            with gr.Tab("🔊 Text to Speech"):
+
+                gr.Markdown(
+                    "### Generate spoken audio from text."
+                )
+
+                tts_input = gr.Textbox(
+                    label="Enter Amharic text",
+                    placeholder="Type Amharic here...",
+                    lines=5
+                )
+
+                tts_btn = gr.Button(
+                    "Generate Amharic Speech",
+                    variant="primary"
+                )
+
+                tts_audio = gr.Audio(
+                    label="Generated Amharic speech"
+                )
+
+                tts_status = gr.Textbox(
+                    label="Status",
+                    interactive=False
+                )
+
+                tts_btn.click(
+                    amharic_text_to_speech,
+                    inputs=tts_input,
+                    outputs=[tts_audio, tts_status]
+                )
+
+                gr.Markdown("---")
+
+                gr.Markdown("### English speech")
+
+                english_tts_input = gr.Textbox(
+                    label="Enter English text",
+                    placeholder="Type English here...",
+                    lines=4
+                )
+
+                english_tts_btn = gr.Button(
+                    "🔊 Speak English",
+                    variant="primary"
+                )
+
+                english_tts_btn.click(
+                    lambda text: text,
+                    inputs=english_tts_input,
+                    outputs=english_tts_input,
+                    js=ENGLISH_SPEAK_JS
+                )
 
         gr.Markdown("""
         ---
+
         <div style="text-align:center">
+
         **Amharic AI Assistant ET**
 
         Developed by **Bereket Kefyalew**
 
         Academic Guidance: **Professor Sikhar Kumar Sarma**
 
+        Gauhati University | Department of IT
+
         Powered by **Hohe Labs**
 
-        Gauhati University
         </div>
         """)
+
+    # WELCOME PAGE NAVIGATION
 
     enter_btn.click(
         lambda: (
@@ -365,8 +732,14 @@ with gr.Blocks(
     )
 
 
+# ==========================================
+# START SERVER
+# ==========================================
+
 if not HOHE_API_KEY:
-    raise RuntimeError("Set HOHE_API_KEY in Render Environment Variables.")
+    raise RuntimeError(
+        "Set HOHE_API_KEY in Render Environment Variables."
+    )
 
 final_app.launch(
     server_name="0.0.0.0",
