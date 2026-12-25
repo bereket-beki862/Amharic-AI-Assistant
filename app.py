@@ -230,13 +230,6 @@ body { background:#100b24 !important; }
 #photo-caption { text-align:center; margin:10px 0 18px; }
 #photo-caption h2 { color:white; font-size:25px; margin:7px 0; }
 #photo-caption p { color:#f5d0fe; font-size:17px; margin:4px 0; }
-#credits {
-    text-align:center; padding:22px 18px; border-radius:20px; margin-top:18px;
-    background:linear-gradient(135deg,#251044,#4a194f,#713047);
-    border:1px solid #c084fc;
-}
-#credits h3 { color:white; margin:5px 0 12px; }
-#credits p { color:#fce7f3; margin:7px 0; }
 #continue-button {
     background:linear-gradient(90deg,#7c3aed,#db2777,#ea580c) !important;
     border:0 !important; border-radius:999px !important; color:white !important;
@@ -275,7 +268,6 @@ footer { display:none !important; }
   #welcome-photo { max-width:100% !important; width:100% !important; }
   #photo-caption h2 { font-size:21px !important; }
   #photo-caption p { font-size:15px !important; }
-  #credits { padding:18px 12px !important; }
   #app-heading h1 { font-size:clamp(20px,5.7vw,29px) !important; white-space:normal !important; }
   .tab-nav { display:grid !important; grid-template-columns:repeat(3,minmax(0,1fr)) !important;
       gap:6px !important; }
@@ -324,17 +316,6 @@ with gr.Blocks(
         <div id="photo-caption">
           <h2>Bereket Kefyalew</h2>
           <p>with Professor Sikhar Kumar Sarma</p>
-        </div>
-        <div id="credits">
-          <h3>PROJECT INFORMATION</h3>
-          <p><b>Developed by</b></p>
-          <h3>Bereket Kefyalew</h3>
-          <p><b>Academic Guidance</b></p>
-          <h3>Professor Sikhar Kumar Sarma</h3>
-          <hr style="border-color:#c084fc; margin:20px auto;">
-          <p>Gauhati University | Department of IT</p>
-          <p>Powered by Hohe Labs &amp; TTS.ai</p>
-          <p style="font-size:12px; letter-spacing:1px;">AMHARIC AI ASSISTANT ET</p>
         </div>
         """)
         continue_btn = gr.Button(
