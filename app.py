@@ -111,7 +111,7 @@ def amharic_speech_translation(audio_path):
         status = (
             "Translation completed successfully!\n"
             "Amharic speech recognized.\n"
-            "English translation generated.\n"
+            "English translation generated. Use the Play English translation button to hear it.\n"
             "Amharic audio generated."
         )
 
@@ -233,16 +233,31 @@ async (oldText) => {
             transcript = event.results[0][0].transcript;
         };
 
+        let finished = false;
+        const finish = () => {
+            if (!finished) {
+                finished = true;
+                resolve([transcript]);
+            }
+        };
+
         recognition.onerror = (event) => {
-            alert("Microphone error: " + event.error);
-            resolve([""]);
+            if (event.error !== "aborted" && event.error !== "no-speech") {
+                alert(
+                    "Microphone issue: " + event.error +
+                    ". Check browser microphone permission and try again."
+                );
+            }
+            finish();
         };
 
-        recognition.onend = () => {
-            resolve([transcript]);
-        };
+        recognition.onend = finish;
 
-        recognition.start();
+        try {
+            recognition.start();
+        } catch (error) {
+            finish();
+        }
     });
 }
 """
@@ -269,6 +284,14 @@ ENGLISH_SPEAK_JS = """
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "en-US";
     utterance.rate = 0.95;
+
+    const voices = window.speechSynthesis.getVoices();
+    const englishVoice = voices.find(
+        (voice) => voice.lang && voice.lang.toLowerCase().startsWith("en")
+    );
+    if (englishVoice) {
+        utterance.voice = englishVoice;
+    }
 
     window.speechSynthesis.speak(utterance);
 
@@ -376,6 +399,85 @@ footer {
 
 .gr-panel, .gr-box {
     border-radius: 15px !important;
+}
+
+/* Responsive layout for phones and tablets */
+@media (max-width: 768px) {
+    .gradio-container {
+        width: 100% !important;
+        max-width: 100% !important;
+        padding-left: 10px !important;
+        padding-right: 10px !important;
+    }
+
+    #hero {
+        padding: 34px 16px !important;
+        border-radius: 18px !important;
+        margin-bottom: 16px !important;
+    }
+
+    #hero .book {
+        font-size: 48px !important;
+    }
+
+    #hero h1 {
+        font-size: clamp(24px, 7vw, 32px) !important;
+        line-height: 1.2 !important;
+        overflow-wrap: anywhere;
+    }
+
+    #hero h2 {
+        font-size: 21px !important;
+    }
+
+    #hero p {
+        font-size: 14px !important;
+        line-height: 1.5 !important;
+    }
+
+    #credits {
+        padding: 20px 14px !important;
+        border-radius: 16px !important;
+        overflow-wrap: anywhere;
+    }
+
+    .tab-nav {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 5px !important;
+        white-space: normal !important;
+    }
+
+    .tab-nav button {
+        flex: 1 1 auto !important;
+        min-width: 110px !important;
+        font-size: 13px !important;
+        padding: 9px 8px !important;
+    }
+
+    button {
+        white-space: normal !important;
+        min-height: 44px !important;
+    }
+
+    textarea, input {
+        font-size: 16px !important;
+    }
+
+    .gr-panel, .gr-box {
+        min-width: 0 !important;
+        max-width: 100% !important;
+    }
+}
+
+@media (max-width: 420px) {
+    #hero h1 {
+        font-size: 25px !important;
+    }
+
+    #credits h2 {
+        font-size: 20px !important;
+    }
 }
 
 """
@@ -510,6 +612,18 @@ with gr.Blocks(
                     label="Amharic audio"
                 )
 
+                am_speech_english_btn = gr.Button(
+                    "🔊 Play English translation",
+                    variant="secondary"
+                )
+
+                am_speech_english_btn.click(
+                    lambda text: text,
+                    inputs=am_speech_english,
+                    outputs=am_speech_english,
+                    js=ENGLISH_SPEAK_JS
+                )
+
                 am_speech_status = gr.Textbox(
                     label="Status",
                     interactive=False
@@ -540,6 +654,11 @@ with gr.Blocks(
                 english_speech_btn = gr.Button(
                     "🎤 Speak English",
                     variant="primary"
+                )
+
+                gr.Markdown(
+                    "On phones, allow microphone access when your browser asks. "
+                    "If voice recording is unavailable, use the Text Translation tab."
                 )
 
                 english_speech_text = gr.Textbox(
@@ -683,7 +802,7 @@ with gr.Blocks(
 
                 gr.Markdown("---")
 
-                gr.Markdown("### English speech")
+                gr.Markdown("### English speech (uses your browser's English voice)")
 
                 english_tts_input = gr.Textbox(
                     label="Enter English text",
