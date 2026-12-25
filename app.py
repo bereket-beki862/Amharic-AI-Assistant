@@ -11,6 +11,10 @@ import gradio as gr
 
 HOHE_API_KEY = os.environ.get("HOHE_API_KEY")
 HOHE_BASE_URL = "https://api.hohelabs.com/v1"
+TTS_API_KEY = os.environ.get("TTS_API_KEY")
+TTS_BASE_URL = "https://api.tts.ai/v1"
+TTS_ENGLISH_MODEL = "kokoro"
+TTS_ENGLISH_VOICE = "af_bella"
 
 
 # ==========================================
@@ -91,6 +95,78 @@ def hohe_tts(text):
         return audio_file.name
 
 
+def english_tts(text):
+    """Generate English MP3 audio with TTS.ai and return its local file path."""
+    if not text or not text.strip():
+        raise ValueError("No English text to convert.")
+    if not TTS_API_KEY:
+        raise ValueError("TTS_API_KEY is not configured in Render.")
+
+    headers = {
+        "Authorization": f"Bearer {TTS_API_KEY}",
+        "Content-Type": "application/json"
+    }
+    payload = {
+        "model": TTS_ENGLISH_MODEL,
+        "text": text.strip(),
+        "voice": TTS_ENGLISH_VOICE,
+        "language": "en",
+        "format": "mp3"
+    }
+    response = requests.post(
+        f"{TTS_BASE_URL}/tts/", headers=headers, json=payload, timeout=120
+    )
+    response.raise_for_status()
+
+    content_type = response.headers.get("Content-Type", "").lower()
+    if "audio/" in content_type or (
+        response.content and not response.content.lstrip().startswith(b"{")
+    ):
+        audio_bytes = response.content
+    else:
+        try:
+            job = response.json()
+        except ValueError:
+            raise RuntimeError("TTS.ai returned an unexpected response.")
+        job_uuid = job.get("uuid")
+        if not job_uuid:
+            raise RuntimeError(job.get("error") or job.get("message") or
+                               "TTS.ai did not return an audio job ID.")
+
+        audio_bytes = None
+        for _ in range(90):
+            result_response = requests.get(
+                f"{TTS_BASE_URL}/speech/results/",
+                params={"uuid": job_uuid},
+                headers={"Authorization": f"Bearer {TTS_API_KEY}"},
+                timeout=30
+            )
+            result_response.raise_for_status()
+            result = result_response.json()
+            job_status = result.get("status", "").lower()
+            if job_status == "completed":
+                audio_url = result.get("result_url") or result.get("audio_url")
+                if not audio_url:
+                    raise RuntimeError("TTS.ai completed the job but returned no audio URL.")
+                audio_response = requests.get(audio_url, timeout=60)
+                audio_response.raise_for_status()
+                audio_bytes = audio_response.content
+                break
+            if job_status in ("failed", "error"):
+                raise RuntimeError(result.get("error") or "TTS.ai speech generation failed.")
+            import time
+            time.sleep(2)
+
+        if audio_bytes is None:
+            raise TimeoutError("TTS.ai took too long to generate English audio. Please try again.")
+
+    if not audio_bytes:
+        raise RuntimeError("TTS.ai returned an empty audio file.")
+    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as audio_file:
+        audio_file.write(audio_bytes)
+        return audio_file.name
+
+
 # ==========================================
 # AMHARIC SPEECH TO ENGLISH
 # ==========================================
@@ -101,26 +177,15 @@ def amharic_speech_translation(audio_path):
 
     try:
         amharic_text = transcribe_amharic(audio_path)
-
-        english_text = hohe_translate(
-            amharic_text, "am", "en"
-        )
-
-        amharic_audio = hohe_tts(amharic_text)
+        english_text = hohe_translate(amharic_text, "am", "en")
+        english_audio = english_tts(english_text)
 
         status = (
-            "Translation completed successfully!\n"
-            "Amharic speech recognized.\n"
-            "English translation generated. Use the Play English translation button to hear it.\n"
-            "Amharic audio generated."
+            "Translation completed successfully!\\n"
+            "Amharic speech recognized.\\n"
+            "English translation and English audio generated."
         )
-
-        return (
-            amharic_text,
-            english_text,
-            amharic_audio,
-            status
-        )
+        return amharic_text, english_text, english_audio, status
 
     except Exception as error:
         return "", "", None, f"Error: {error}"
@@ -164,31 +229,27 @@ def english_speech_translation(english_text):
 
 def text_translation(text, direction):
     if not text or not text.strip():
-        return "", "", None, "Please enter text."
+        return "", "", None, None, "Please enter text."
 
     try:
         if direction == "Amharic → English":
             amharic_text = text.strip()
-            english_text = hohe_translate(
-                amharic_text, "am", "en"
-            )
+            english_text = hohe_translate(amharic_text, "am", "en")
         else:
             english_text = text.strip()
-            amharic_text = hohe_translate(
-                english_text, "en", "am"
-            )
+            amharic_text = hohe_translate(english_text, "en", "am")
 
         amharic_audio = hohe_tts(amharic_text)
-
+        english_audio = english_tts(english_text)
         return (
             amharic_text,
             english_text,
             amharic_audio,
-            "Translation and Amharic audio generated successfully!"
+            english_audio,
+            "Translation completed. Amharic and English audio generated successfully!"
         )
-
     except Exception as error:
-        return "", "", None, f"Error: {error}"
+        return "", "", None, None, f"Error: {error}"
 
 
 # ==========================================
@@ -198,6 +259,13 @@ def text_translation(text, direction):
 def amharic_text_to_speech(text):
     try:
         return hohe_tts(text), "Amharic audio generated successfully!"
+    except Exception as error:
+        return None, f"Error: {error}"
+
+
+def english_text_to_speech(text):
+    try:
+        return english_tts(text), "English audio generated successfully!"
     except Exception as error:
         return None, f"Error: {error}"
 
@@ -259,43 +327,6 @@ async (oldText) => {
             finish();
         }
     });
-}
-"""
-
-
-# ==========================================
-# ENGLISH BROWSER TEXT TO SPEECH
-# ==========================================
-
-ENGLISH_SPEAK_JS = """
-(text) => {
-    if (!text || !text.trim()) {
-        alert("No English text available.");
-        return [text];
-    }
-
-    if (!("speechSynthesis" in window)) {
-        alert("English speech is not supported by this browser.");
-        return [text];
-    }
-
-    window.speechSynthesis.cancel();
-
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "en-US";
-    utterance.rate = 0.95;
-
-    const voices = window.speechSynthesis.getVoices();
-    const englishVoice = voices.find(
-        (voice) => voice.lang && voice.lang.toLowerCase().startsWith("en")
-    );
-    if (englishVoice) {
-        utterance.voice = englishVoice;
-    }
-
-    window.speechSynthesis.speak(utterance);
-
-    return [text];
 }
 """
 
@@ -480,6 +511,59 @@ footer {
     }
 }
 
+@media (max-width: 768px) {
+    html, body {
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow-x: hidden !important;
+    }
+
+    .gradio-container, .main, .wrap, .contain, .block,
+    .form, .panel, .tabs, .tabitem {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    .gradio-container {
+        padding: 8px !important;
+    }
+
+    .gradio-container .row {
+        flex-wrap: wrap !important;
+        min-width: 0 !important;
+    }
+
+    .gradio-container .row > *,
+    .gradio-container .column,
+    .gradio-container textarea,
+    .gradio-container input,
+    .gradio-container audio {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    .gradio-container audio {
+        width: 100% !important;
+    }
+
+    .tab-nav {
+        overflow-x: auto !important;
+        flex-wrap: nowrap !important;
+        max-width: 100% !important;
+    }
+
+    .tab-nav button {
+        flex: 0 0 auto !important;
+        min-width: max-content !important;
+    }
+
+    #hero, #credits {
+        overflow-wrap: anywhere !important;
+    }
+}
+
 """
 
 
@@ -550,7 +634,7 @@ with gr.Blocks(
             <hr style="border-color:#c084fc;">
 
             <p>Gauhati University | Department of IT</p>
-            <p>Powered by Hohe Labs</p>
+            <p>Powered by Hohe Labs &amp; TTS.ai</p>
 
             <p style="font-size:12px;">
                 AMHARIC AI ASSISTANT ET
@@ -609,19 +693,7 @@ with gr.Blocks(
                 )
 
                 am_speech_audio = gr.Audio(
-                    label="Amharic audio"
-                )
-
-                am_speech_english_btn = gr.Button(
-                    "🔊 Play English translation",
-                    variant="secondary"
-                )
-
-                am_speech_english_btn.click(
-                    lambda text: text,
-                    inputs=am_speech_english,
-                    outputs=am_speech_english,
-                    js=ENGLISH_SPEAK_JS
+                    label="Generated English audio"
                 )
 
                 am_speech_status = gr.Textbox(
@@ -733,12 +805,11 @@ with gr.Blocks(
                 )
 
                 translated_am_audio = gr.Audio(
-                    label="Amharic speech"
+                    label="Generated Amharic audio"
                 )
 
-                translated_en_speak = gr.Button(
-                    "🔊 Speak English",
-                    variant="secondary"
+                translated_en_audio = gr.Audio(
+                    label="Generated English audio"
                 )
 
                 translation_status = gr.Textbox(
@@ -753,15 +824,9 @@ with gr.Blocks(
                         translated_am,
                         translated_en,
                         translated_am_audio,
+                        translated_en_audio,
                         translation_status
                     ]
-                )
-
-                translated_en_speak.click(
-                    lambda text: text,
-                    inputs=translated_en,
-                    outputs=translated_en,
-                    js=ENGLISH_SPEAK_JS
                 )
 
             # ----------------------------------
@@ -802,7 +867,7 @@ with gr.Blocks(
 
                 gr.Markdown("---")
 
-                gr.Markdown("### English speech (uses your browser's English voice)")
+                gr.Markdown("### English text to speech (TTS.ai)")
 
                 english_tts_input = gr.Textbox(
                     label="Enter English text",
@@ -811,15 +876,23 @@ with gr.Blocks(
                 )
 
                 english_tts_btn = gr.Button(
-                    "🔊 Speak English",
+                    "Generate English Speech",
                     variant="primary"
                 )
 
+                english_tts_audio = gr.Audio(
+                    label="Generated English speech"
+                )
+
+                english_tts_status = gr.Textbox(
+                    label="Status",
+                    interactive=False
+                )
+
                 english_tts_btn.click(
-                    lambda text: text,
+                    english_text_to_speech,
                     inputs=english_tts_input,
-                    outputs=english_tts_input,
-                    js=ENGLISH_SPEAK_JS
+                    outputs=[english_tts_audio, english_tts_status]
                 )
 
         gr.Markdown("""
@@ -835,7 +908,7 @@ with gr.Blocks(
 
         Gauhati University | Department of IT
 
-        Powered by **Hohe Labs**
+        Powered by **Hohe Labs & TTS.ai**
 
         </div>
         """)
